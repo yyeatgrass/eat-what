@@ -38,11 +38,32 @@ export type TodayList = {
   ids: string[];
 };
 
+/** One finalized lunch. Kept after the week resets. 空 is never stored. */
+export type ConfirmedLunch = {
+  weekId: string;
+  weekday: ElectionDay;
+  restaurantId: string;
+  name: string;
+};
+
+export type RestaurantStat = {
+  restaurantId: string;
+  name: string;
+  count: number;
+  /** False when the place was removed from the whole list but still has finalized days. */
+  listed: boolean;
+};
+
 export type RoomData = {
   timezone: string | null;
   restaurants: Restaurant[];
   weekId: string | null;
   picks: Picks;
+  /**
+   * Finalized lunches across weeks. Missing on rooms saved before statistics
+   * existed; the first prepare copies the confirmed days still stored.
+   */
+  history?: ConfirmedLunch[];
   /** Temporary draw list for one weekday. Null on a weekend. */
   todayList: TodayList | null;
   /** Weekend-only stand-in so a manual test can run the weekday draw. */
@@ -89,6 +110,7 @@ export type PublicState = {
   debugPinned: boolean;
   realDateLabel: string | null;
   realWeekdayName: string | null;
+  stats: RestaurantStat[];
 };
 
 export type ClientMessage =
@@ -150,6 +172,7 @@ export function emptyRoom(): RoomData {
     restaurants: [],
     weekId: null,
     picks: {},
+    history: [],
     todayList: null,
     debugKitchen: false,
     debugDate: null,
@@ -393,10 +416,101 @@ export function syncTodayList(room: RoomData, now: Date): { room: RoomData; chan
   return { room: { ...room, todayList: { ...current, ids } }, changed: true };
 }
 
+/** Copies confirmed days still on the room into history once. Later weeks are appended at confirm time. */
+export function ensureHistory(room: RoomData): { room: RoomData; changed: boolean } {
+  if (Array.isArray(room.history)) return { room, changed: false };
+  const history: ConfirmedLunch[] = [];
+  if (room.weekId) {
+    for (const day of ELECTION_DAYS) {
+      const pick = room.picks[day];
+      if (!pick || pick.confirmed !== true || pick.empty || !pick.restaurantId) continue;
+      history.push({
+        weekId: room.weekId,
+        weekday: day,
+        restaurantId: pick.restaurantId,
+        name: pick.name,
+      });
+    }
+  }
+  return { room: { ...room, history }, changed: true };
+}
+
+function rememberConfirmation(
+  history: readonly ConfirmedLunch[],
+  weekId: string | null,
+  weekday: ElectionDay,
+  pick: DayPick,
+): ConfirmedLunch[] {
+  const rest = history.filter((item) => !(item.weekId === weekId && item.weekday === weekday));
+  if (!weekId || pick.empty || !pick.restaurantId) return rest;
+  return [
+    ...rest,
+    {
+      weekId,
+      weekday,
+      restaurantId: pick.restaurantId,
+      name: pick.name,
+    },
+  ];
+}
+
+function forgetConfirmation(
+  history: readonly ConfirmedLunch[],
+  weekId: string | null,
+  weekday: ElectionDay,
+): ConfirmedLunch[] {
+  if (!weekId) return [...history];
+  return history.filter((item) => !(item.weekId === weekId && item.weekday === weekday));
+}
+
+export function restaurantStats(room: RoomData): RestaurantStat[] {
+  const source = Array.isArray(room.history) ? room : ensureHistory(room).room;
+  const history = source.history ?? [];
+  const bySlot = new Map<string, ConfirmedLunch>();
+  for (const item of history) {
+    if (!item.restaurantId || !item.weekId) continue;
+    if (!ELECTION_DAYS.includes(item.weekday)) continue;
+    bySlot.set(`${item.weekId}:${item.weekday}`, item);
+  }
+  const counts = new Map<string, { name: string; count: number }>();
+  for (const item of bySlot.values()) {
+    const current = counts.get(item.restaurantId) ?? { name: item.name, count: 0 };
+    current.count += 1;
+    current.name = item.name;
+    counts.set(item.restaurantId, current);
+  }
+  const order = new Map(room.restaurants.map((restaurant, index) => [restaurant.id, index]));
+  const listed = new Set(room.restaurants.map((restaurant) => restaurant.id));
+  const stats: RestaurantStat[] = room.restaurants.map((restaurant) => ({
+    restaurantId: restaurant.id,
+    name: restaurant.name,
+    count: counts.get(restaurant.id)?.count ?? 0,
+    listed: true,
+  }));
+  for (const [id, value] of counts) {
+    if (listed.has(id)) continue;
+    stats.push({
+      restaurantId: id,
+      name: value.name,
+      count: value.count,
+      listed: false,
+    });
+  }
+  stats.sort((left, right) => {
+    if (right.count !== left.count) return right.count - left.count;
+    const leftOrder = order.get(left.restaurantId) ?? Number.MAX_SAFE_INTEGER;
+    const rightOrder = order.get(right.restaurantId) ?? Number.MAX_SAFE_INTEGER;
+    if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+    return left.name.localeCompare(right.name, "zh");
+  });
+  return stats;
+}
+
 export function prepareRoom(room: RoomData, now: Date): { room: RoomData; changed: boolean } {
-  const synced = withSyncedWeek(room, now);
+  const archived = ensureHistory(room);
+  const synced = withSyncedWeek(archived.room, now);
   const listed = syncTodayList(synced.room, now);
-  return { room: listed.room, changed: synced.reset || listed.changed };
+  return { room: listed.room, changed: archived.changed || synced.reset || listed.changed };
 }
 
 export function restaurantsForToday(room: RoomData, now: Date): Restaurant[] {
@@ -725,14 +839,21 @@ export function confirmPastDay(
   if (!opened.ok) return opened;
   const pick = opened.room.picks[opened.day];
   if (!pick) return { ok: false, reason: "no-past-pick" };
+  const confirmedPick = { ...pick, confirmed: true };
   return {
     ok: true,
     room: {
       ...opened.room,
       picks: {
         ...opened.room.picks,
-        [opened.day]: { ...pick, confirmed: true },
+        [opened.day]: confirmedPick,
       },
+      history: rememberConfirmation(
+        opened.room.history ?? [],
+        opened.room.weekId,
+        opened.day,
+        confirmedPick,
+      ),
     },
   };
 }
@@ -769,6 +890,7 @@ export function unconfirmDay(
         ...synced.picks,
         [day]: { ...pick, confirmed: false },
       },
+      history: forgetConfirmation(synced.history ?? [], synced.weekId, day),
     },
   };
 }
@@ -791,15 +913,21 @@ export function confirmToday(
   if (isWeekend(day)) return { ok: false, reason: "weekend" };
   const pick = synced.picks[day as ElectionDay];
   if (!pick) return { ok: false, reason: "no-pick" };
-  if (pick.confirmed === true) return { ok: true, room: synced };
+  const confirmedPick = { ...pick, confirmed: true };
   return {
     ok: true,
     room: {
       ...synced,
       picks: {
         ...synced.picks,
-        [day as ElectionDay]: { ...pick, confirmed: true },
+        [day as ElectionDay]: confirmedPick,
       },
+      history: rememberConfirmation(
+        synced.history ?? [],
+        synced.weekId,
+        day as ElectionDay,
+        confirmedPick,
+      ),
     },
   };
 }
@@ -832,6 +960,7 @@ export function toPublicState(room: RoomData, now: Date): PublicState {
       debugPinned: false,
       realDateLabel: null,
       realWeekdayName: null,
+      stats: restaurantStats(room),
     };
   }
 
@@ -899,6 +1028,7 @@ export function toPublicState(room: RoomData, now: Date): PublicState {
     onlyOption,
     exhausted,
     phase,
+    stats: restaurantStats(room),
   };
 }
 

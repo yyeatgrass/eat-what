@@ -69,6 +69,7 @@ export default function App() {
           notice={notice}
           send={send}
         />
+        <Statistics state={state} />
       </main>
     </div>
   );
@@ -602,6 +603,48 @@ function TodayList({
             </li>
           ))}
         </ul>
+      )}
+    </section>
+  );
+}
+
+function Statistics({ state }: { state: PublicState | null }) {
+  const stats = state?.stats ?? [];
+  const finalized = stats.reduce((sum, stat) => sum + stat.count, 0);
+
+  return (
+    <section className="rounded-3xl bg-card p-5 ring-1 ring-foreground/10 sm:p-6 lg:col-span-2">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 className="font-heading text-2xl font-semibold">统计</h2>
+          <p className="text-sm text-muted-foreground">
+            每家被确定为午饭的次数。只算已定，过去的周也算。撤销之后这次先不算，再次确定才算回去。空不算。
+          </p>
+        </div>
+        <p className="text-sm text-muted-foreground">一共 {finalized} 次</p>
+      </div>
+      {stats.length === 0 ? (
+        <p className="text-sm text-muted-foreground">还没有餐厅。</p>
+      ) : (
+        <ol className="grid gap-2 sm:grid-cols-2">
+          {stats.map((stat, index) => (
+            <li
+              key={stat.restaurantId}
+              className="flex items-baseline justify-between gap-3 rounded-2xl bg-background/70 px-3 py-2"
+            >
+              <span className="min-w-0 font-heading text-lg font-medium">
+                <span className="mr-2 text-xs text-muted-foreground">{index + 1}</span>
+                {stat.name}
+                {stat.listed ? null : (
+                  <span className="mt-0.5 block text-[10px] tracking-wide text-muted-foreground">
+                    已不在列表
+                  </span>
+                )}
+              </span>
+              <span className="shrink-0 text-sm font-medium">{stat.count} 次</span>
+            </li>
+          ))}
+        </ol>
       )}
     </section>
   );

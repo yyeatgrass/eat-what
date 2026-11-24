@@ -736,6 +736,73 @@ describe("election", () => {
     });
   });
 
+  it("counts finalized lunches across weeks and drops an undone day", () => {
+    const wednesday = new Date("2026-09-30T04:00:00.000Z");
+    const legacy = {
+      timezone: "Asia/Shanghai",
+      restaurants: places,
+      weekId: "2026-09-28",
+      picks: {
+        0: { restaurantId: "a", name: "Noodle Room", confirmed: true },
+        1: { restaurantId: "", name: "空", empty: true, confirmed: true },
+        2: { restaurantId: "b", name: "Corner Tacos", confirmed: false },
+      },
+      todayList: null,
+      debugKitchen: false,
+      debugDate: null,
+    };
+    const seeded = prepareRoom(legacy, wednesday);
+    expect(seeded.changed).toBe(true);
+    expect(seeded.room.history).toEqual([
+      { weekId: "2026-09-28", weekday: 0, restaurantId: "a", name: "Noodle Room" },
+    ]);
+    expect(prepareRoom(seeded.room, wednesday).changed).toBe(false);
+
+    const again = confirmToday(seeded.room, wednesday);
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.room.history).toEqual([
+      { weekId: "2026-09-28", weekday: 0, restaurantId: "a", name: "Noodle Room" },
+      { weekId: "2026-09-28", weekday: 2, restaurantId: "b", name: "Corner Tacos" },
+    ]);
+
+    const undone = unconfirmDay(again.room, wednesday, 0);
+    expect(undone.ok).toBe(true);
+    if (!undone.ok) return;
+    expect(undone.room.history).toEqual([
+      { weekId: "2026-09-28", weekday: 2, restaurantId: "b", name: "Corner Tacos" },
+    ]);
+    const restored = confirmPastDay(undone.room, wednesday, 0);
+    expect(restored.ok).toBe(true);
+    if (!restored.ok) return;
+
+    const nextWednesday = new Date("2026-10-07T04:00:00.000Z");
+    const rolled = prepareRoom(restored.room, nextWednesday).room;
+    expect(rolled.weekId).toBe("2026-10-05");
+    expect(rolled.picks).toEqual({});
+    expect(rolled.history).toEqual(restored.room.history);
+    expect(rolled.restaurants.map((restaurant) => restaurant.id)).toEqual(["a", "b", "c"]);
+
+    const drawn = chooseLunch(rolled, nextWednesday, () => 0);
+    expect(drawn.ok).toBe(true);
+    if (!drawn.ok) return;
+    expect(toPublicState(drawn.room, nextWednesday).stats.find((stat) => stat.restaurantId === "a")?.count).toBe(1);
+    const finalized = confirmToday(drawn.room, nextWednesday);
+    expect(finalized.ok).toBe(true);
+    if (!finalized.ok) return;
+    const stats = toPublicState(finalized.room, nextWednesday).stats;
+    expect(stats.map((stat) => [stat.name, stat.count])).toEqual([
+      ["Noodle Room", 2],
+      ["Corner Tacos", 1],
+      ["Fig & Rye", 0],
+    ]);
+
+    const removed = removeRestaurant(finalized.room, "c");
+    const afterRemoval = toPublicState(removed, nextWednesday).stats;
+    expect(afterRemoval.find((stat) => stat.restaurantId === "a")?.count).toBe(2);
+    expect(afterRemoval.find((stat) => stat.name === "Fig & Rye")).toBeUndefined();
+  });
+
   it("refuses an empty list", () => {
     expect(
       elect({ restaurants: [], picks: {}, weekday: 1, reroll: false, rng: () => 0 }),
