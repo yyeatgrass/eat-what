@@ -339,8 +339,8 @@ function ManualPick({
       >
         自己选
       </Button>
-      <DialogContent>
-        <DialogHeader>
+      <DialogContent className="flex max-h-[min(36rem,calc(100svh-2rem))] flex-col overflow-hidden">
+        <DialogHeader className="pr-8">
           <DialogTitle>自己选</DialogTitle>
           <DialogDescription>
             {restaurants.length === 0
@@ -349,7 +349,11 @@ function ManualPick({
           </DialogDescription>
         </DialogHeader>
         {restaurants.length > 0 ? (
-          <ul className="flex flex-col gap-1">
+          <ul
+            className="flex min-h-0 max-h-[min(20rem,calc(100svh-14rem))] flex-1 flex-col gap-1 overflow-y-auto overscroll-contain pr-1"
+            tabIndex={0}
+            aria-label="今天的餐厅"
+          >
             {restaurants.map((restaurant) => (
               <li key={restaurant.id}>
                 <Button
