@@ -350,7 +350,7 @@ function ManualPick({
         </DialogHeader>
         {restaurants.length > 0 ? (
           <ul
-            className="flex min-h-0 max-h-[min(20rem,calc(100svh-14rem))] flex-1 flex-col gap-1 overflow-y-auto overscroll-contain pr-1"
+            className="restaurant-pick-list flex min-h-0 max-h-[min(20rem,calc(100svh-14rem))] flex-1 flex-col gap-1 overflow-y-auto overscroll-contain pr-1"
             tabIndex={0}
             aria-label="今天的餐厅"
           >

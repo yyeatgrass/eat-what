@@ -137,6 +137,21 @@
   }
 }
 
+.restaurant-pick-list {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: oklch(0.72 0.03 60) transparent;
+}
+
+.restaurant-pick-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.restaurant-pick-list::-webkit-scrollbar-thumb {
+  background: oklch(0.72 0.03 60);
+  border-radius: 999px;
+}
+
 .ticket-in {
   animation: ticket-in 280ms ease;
 }
